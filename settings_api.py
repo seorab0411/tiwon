@@ -62,3 +62,20 @@ def put_settings():
     db.session.commit()
     db.session.refresh(g.user)
     return jsonify(setting_to_dict(s, g.user.focus_map()))
+
+
+@bp.post("/api/settings/focus")
+@api_login_required
+def add_focus():
+    """숨은 과소비 알림의 [추가하기]: 테마 하나를 줄이고 싶은 지출에 추가 (기준 금액 없이)"""
+    data = request.get_json(silent=True) if request.is_json else None
+    theme = data.get("category") if isinstance(data, dict) else None
+    if theme not in THEMES:
+        return api_error(400, "INVALID_INPUT", "추가할 수 없는 테마예요.")
+    if g.user.setting is None:
+        return api_error(409, "SETTINGS_REQUIRED", "먼저 예산·목표를 설정해 주세요.")
+    if theme not in g.user.focus_map():
+        db.session.add(FocusTheme(user_id=g.user.id, category=theme, limit_amount=None))
+        db.session.commit()
+        db.session.refresh(g.user)
+    return jsonify({"focus": {t: v for t, v in g.user.focus_map().items()}})

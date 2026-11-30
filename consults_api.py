@@ -1,15 +1,20 @@
 """구매 상담·결과 기록·상담 기록·절약 현황 (기능 F-03 ~ F-08)"""
+import time
 from datetime import datetime, timedelta, timezone
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy import func
 
 import gemini_client
+from ai_talk import (CHAT_REASON, build_analysis_prompt, build_chat_prompt,
+                     parse_analysis_response, parse_chat_response, validate_chat_input,
+                     weekday_of)
 from auth import api_login_required
 from consult_logic import (MAX_IMAGE_BYTES, NAG_DAYS, AIResponseError, apply_guards,
                            build_prompt, compute_outcomes, daily_saving_target,
-                           detect_image_mime, goal_progress, month_range_utc,
-                           parse_ai_response, to_kst, validate_consult_input)
+                           days_left_in_month, detect_image_mime, goal_progress,
+                           hidden_overspend, month_range_utc, parse_ai_response, to_kst,
+                           usage_pct, validate_consult_input)
 from errors import api_error
 from models import DECISIONS, Consult, db
 from validators import to_int, today_kst
@@ -81,6 +86,7 @@ def consult_to_dict(c):
         "actual_price": c.actual_price,
         "created_at": created.isoformat() if created else None,
         "decided_at": decided.isoformat() if decided else None,
+        "source": "chat" if c.reason == CHAT_REASON else "consult",  # AI 대화로 기록했는지
     }
 
 
@@ -120,21 +126,26 @@ def create_consult():
     _, month_start, month_end = month_range_utc()
     recent_start, recent_end = _recent_window()
     today = today_kst()
-    remaining = setting.monthly_budget - _spent(g.user.id, month_start, month_end)
+    spent = _spent(g.user.id, month_start, month_end)
+    remaining = setting.monthly_budget - spent
     daily = daily_saving_target(setting.goal_amount, setting.goal_deadline, today)
     recent_stats = _by_category(g.user.id, recent_start, recent_end)
+    month_stats = _by_category(g.user.id, month_start, month_end)
 
     prompt = build_prompt(
         tone=setting.tone, setting=setting, focus=focus, remaining_budget=remaining,
         daily_target=daily, recent_stats=recent_stats,
         recent_items=_recent_bought(g.user.id, recent_start, recent_end),
-        text=text, price=price, has_image=image_bytes is not None, today=today,
+        text=text, price=price, has_image=image_bytes is not None, today=today, spent=spent,
     )
 
     result = None
+    deadline = time.monotonic() + gemini_client.TOTAL_BUDGET_S  # 답변 형식 재요청까지 합쳐 최대 45초
     for _attempt in range(AI_ATTEMPTS):
+        if _attempt > 0 and time.monotonic() >= deadline:
+            break
         try:
-            raw = gemini_client.ask(prompt, image_bytes, image_mime)
+            raw = gemini_client.ask(prompt, image_bytes, image_mime, deadline=deadline)
         except gemini_client.AIQuotaError as e:
             print(f"[상담] AI 한도 초과: {e}", flush=True)
             return api_error(429, "AI_QUOTA_EXCEEDED",
@@ -163,9 +174,9 @@ def create_consult():
     category = result["category"]
     is_focus = category in focus
     limit = focus.get(category) if is_focus else None
-    guards = apply_guards(result, final_price, remaining, limit)
-    outcomes = compute_outcomes(final_price, remaining, _saved_total(g.user.id),
-                                setting.goal_amount, daily)
+    outcomes = compute_outcomes(final_price, setting.monthly_budget, spent, _saved_total(g.user.id),
+                                setting.goal_amount, daily, today)
+    guards = apply_guards(result, final_price, limit, outcomes["band"])
 
     consult = Consult(
         user_id=g.user.id,
@@ -189,16 +200,16 @@ def create_consult():
             nag = {"days": NAG_DAYS, "count": same["count"], "amount": same["amount"]}
 
     body = consult_to_dict(consult)
+    body.update(outcomes)
     body.update({
         "message": result["message"],
-        "remaining_budget": remaining,
-        "remaining_after": outcomes["remaining_after"],
-        "progress_now": outcomes["progress_now"],
-        "progress_after": outcomes["progress_after"],
+        "price_source": "user" if price is not None else "ai",  # 가격을 사용자가 적었는지, AI가 읽었는지
         "is_focus": is_focus,
         "nag": nag,
         "limit": ({"amount": limit, "over_by": final_price - limit}
                   if limit is not None and "limit" in guards else None),
+        "hidden_alert": hidden_overspend(category, focus, recent_stats, month_stats,
+                                         setting.monthly_budget),
         "guards": guards,
     })
     return jsonify(body), 201
@@ -274,3 +285,164 @@ def summary():
         "goal_progress": goal_progress(saved, setting.goal_amount),
         "by_category": _by_category(g.user.id, start, end),
     })
+
+
+# ---------- AI와 대화하기 · AI 소비 분석 ----------
+
+def _items(user_id, start, end, decision, limit):
+    q = Consult.query.filter(Consult.user_id == user_id, Consult.decision == decision)
+    rows = _in_month(q, start, end).order_by(Consult.created_at.desc()).limit(limit).all()
+    items = []
+    for c in rows:
+        day = to_kst(c.created_at).date()
+        items.append({"date": day.isoformat(), "weekday": weekday_of(day), "item_name": c.item_name,
+                      "price": c.actual_price if c.actual_price is not None else c.price,
+                      "category": c.category})
+    return items
+
+
+def _user_context(user, setting):
+    """AI에게 줄 사용자 상황 (숫자는 전부 코드가 DB에서 계산)"""
+    today = today_kst()
+    _, month_start, month_end = month_range_utc()
+    recent_start, recent_end = _recent_window()
+    spent = _spent(user.id, month_start, month_end)
+    remaining = setting.monthly_budget - spent
+    days_left = days_left_in_month(today)
+    saved = _saved_total(user.id)
+    return {
+        "today": today.isoformat(),
+        "days_left": days_left,
+        "monthly_budget": setting.monthly_budget,
+        "spent": spent,
+        "usage": usage_pct(spent, setting.monthly_budget),
+        "remaining": remaining,
+        "per_day": max(remaining, 0) // days_left,
+        "goal_name": setting.goal_name,
+        "goal_amount": setting.goal_amount,
+        "goal_deadline": setting.goal_deadline.isoformat(),
+        "saved_total": saved,
+        "goal_progress": goal_progress(saved, setting.goal_amount),
+        "daily_target": round(daily_saving_target(setting.goal_amount, setting.goal_deadline, today)),
+        "focus": user.focus_map(),
+        "month_stats": _by_category(user.id, month_start, month_end),
+        "recent_bought": _items(user.id, recent_start, recent_end, "BOUGHT", 8),
+        "recent_skipped": _items(user.id, recent_start, recent_end, "SKIPPED", 5),
+    }
+
+
+def _ask_ai(prompt, parser, label):
+    """Gemini 호출 + 형식 검사. (결과, None) 또는 (None, 오류 응답)"""
+    deadline = time.monotonic() + gemini_client.TOTAL_BUDGET_S
+    for attempt in range(AI_ATTEMPTS):
+        if attempt > 0 and time.monotonic() >= deadline:
+            break
+        try:
+            raw = gemini_client.ask(prompt, deadline=deadline)
+        except gemini_client.AIQuotaError as e:
+            print(f"[{label}] AI 한도 초과: {e}", flush=True)
+            return None, api_error(429, "AI_QUOTA_EXCEEDED", "오늘 AI 사용 한도를 다 썼어요. 내일 다시 시도해 주세요.")
+        except gemini_client.AIUnavailableError as e:
+            print(f"[{label}] AI 응답 없음: {e}", flush=True)
+            return None, api_error(503, "AI_UNAVAILABLE", "AI 사용자가 몰려서 응답하지 않아요. 잠시 후 다시 시도해 주세요.")
+        try:
+            return parser(raw), None
+        except AIResponseError as e:
+            print(f"[{label}] AI 답변 형식 오류: {e} / 앞부분: {str(raw)[:120]!r}", flush=True)
+    return None, api_error(503, "AI_UNAVAILABLE", "AI 답변을 이해하지 못했어요. 다시 시도해 주세요.")
+
+
+@bp.post("/api/chat")
+@api_login_required
+def chat():
+    setting = g.user.setting
+    if setting is None or not g.user.focus_themes:
+        return api_error(409, "SETTINGS_REQUIRED", "먼저 예산·목표와 줄이고 싶은 지출을 설정해 주세요.")
+    data = request.get_json(silent=True) if request.is_json else None
+    message, history, error = validate_chat_input(data)
+    if error:
+        return api_error(400, "INVALID_INPUT", error)
+    prompt = build_chat_prompt(tone=setting.tone, ctx=_user_context(g.user, setting),
+                               history=history, message=message)
+    result, failure = _ask_ai(prompt, parse_chat_response, "대화")
+    if failure is not None:
+        return failure
+    if result is None:
+        return api_error(503, "AI_UNAVAILABLE", "AI 답변을 이해하지 못했어요. 다시 시도해 주세요.")
+    saved = _save_chat_records(g.user.id, result["records"])
+    return jsonify({"reply": result["reply"], "saved": [consult_to_dict(c) for c in saved]})
+
+
+CHAT_DEDUP_MINUTES = 10
+
+
+def _save_chat_records(user_id, records):
+    """대화에서 AI가 뽑은 '샀다/참았다'를 가계부(상담 기록)에 바로 저장.
+    같은 걸 10분 안에 또 말하면(같은 이름·가격·결과) 두 번 저장하지 않는다."""
+    now = datetime.now(timezone.utc)
+    saved = []
+    for r in records:
+        duplicate = Consult.query.filter(
+            Consult.user_id == user_id, Consult.reason == CHAT_REASON,
+            Consult.item_name == r["item_name"], Consult.price == r["price"],
+            Consult.decision == r["decision"],
+            Consult.created_at >= now - timedelta(minutes=CHAT_DEDUP_MINUTES),
+        ).first()
+        if duplicate is not None:
+            continue
+        consult = Consult(
+            user_id=user_id, input_type="TEXT", item_name=r["item_name"], price=r["price"],
+            category=r["category"], verdict="BUY" if r["decision"] == "BOUGHT" else "SKIP",
+            reason=CHAT_REASON, alternatives=[], decision=r["decision"], decided_at=now,
+        )
+        db.session.add(consult)
+        saved.append(consult)
+    if saved:
+        db.session.commit()
+    return saved
+
+
+@bp.delete("/api/consults/<int:consult_id>")
+@api_login_required
+def delete_chat_record(consult_id):
+    """대화로 자동 기록된 것만 되돌리기(삭제) 가능. 상담 기록은 샀음/참음만 바꿀 수 있다."""
+    consult = db.session.get(Consult, consult_id)
+    if consult is None or consult.user_id != g.user.id:
+        return api_error(404, "NOT_FOUND", "기록을 찾을 수 없어요.")
+    if consult.reason != CHAT_REASON:
+        return api_error(400, "INVALID_INPUT", "대화로 기록한 것만 되돌릴 수 있어요.")
+    db.session.delete(consult)
+    db.session.commit()
+    return jsonify({"deleted": consult_id})
+
+
+@bp.post("/api/analysis")
+@api_login_required
+def analysis():
+    setting = g.user.setting
+    if setting is None or not g.user.focus_themes:
+        return api_error(409, "SETTINGS_REQUIRED", "먼저 예산·목표와 줄이고 싶은 지출을 설정해 주세요.")
+    month = _month_from_args()
+    if month is None:
+        return api_error(400, "INVALID_INPUT", "month는 YYYY-MM 형식이어야 해요.")
+    label, start, end = month
+    month_items = _items(g.user.id, start, end, "BOUGHT", 40)
+    if not month_items:
+        return jsonify({"month": label, "lines": [], "tip": "",
+                        "empty": True, "message": "이 달엔 산 기록이 없어서 분석할 게 없어요."})
+    month_spent = _spent(g.user.id, start, end)
+    q = db.session.query(func.count(Consult.id), func.coalesce(func.sum(_amount()), 0)).filter(
+        Consult.user_id == g.user.id, Consult.decision == "SKIPPED")
+    skipped_count, skipped_amount = _in_month(q, start, end).one()
+    year, mon = label.split("-")
+    prompt = build_analysis_prompt(
+        tone=setting.tone, ctx=_user_context(g.user, setting), month_label=f"{year}년 {int(mon)}월",
+        month_spent=month_spent, month_usage=usage_pct(month_spent, setting.monthly_budget),
+        month_stats=_by_category(g.user.id, start, end), month_items=month_items,
+        skipped_count=int(skipped_count or 0), skipped_amount=int(skipped_amount or 0))
+    result, failure = _ask_ai(prompt, parse_analysis_response, "분석")
+    if failure is not None:
+        return failure
+    if result is None:  # _ask_ai는 결과나 실패 중 하나는 꼭 돌려주지만 만약을 위해
+        return api_error(503, "AI_UNAVAILABLE", "AI 답변을 이해하지 못했어요. 다시 시도해 주세요.")
+    return jsonify({"month": label, "lines": result["lines"], "tip": result["tip"], "empty": False})

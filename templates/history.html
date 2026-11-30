@@ -1,0 +1,228 @@
+{% extends "base.html" %}
+{% block title %}기록{% endblock %}
+{% block content %}
+<div class="month-nav">
+  <button class="back-btn" id="prev-month" type="button" aria-label="이전 달">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
+  <span class="month-label" id="month-label">-</span>
+  <button class="back-btn" id="next-month" type="button" aria-label="다음 달">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+  </button>
+</div>
+
+<section class="card">
+  <div class="between">
+    <span class="section-title">쓴 돈</span>
+    <span class="strong" id="month-spent">-</span>
+  </div>
+  <div class="budget-track">
+    <div class="budget-now" id="month-bar" style="background: var(--primary)"></div>
+    <div class="budget-mark"></div>
+  </div>
+  <div class="between small muted">
+    <span id="month-usage">-</span>
+    <span>예산 {{ "{:,}".format(setting.monthly_budget) }}원</span>
+  </div>
+</section>
+
+<section class="stack">
+  <h2 class="section-title">어디에 썼나</h2>
+  <div class="bars" id="category-chart"></div>
+</section>
+
+<section class="card analysis-box" id="analysis-card">
+  <div class="between">
+    <h2 class="section-title">🤖 AI 소비 분석</h2>
+    <button class="btn btn-sm btn-primary" id="analysis-btn" type="button">분석하기</button>
+  </div>
+  <p class="muted small" id="analysis-hint">이 달에 산 기록을 AI가 읽고 소비 패턴과 다음 달에 해볼 일을 알려줘요.</p>
+  <div class="thinking" id="analysis-wait" hidden>
+    <span class="typing" aria-label="AI가 분석하는 중"><span></span><span></span><span></span></span>
+    <p class="muted small">AI가 기록을 읽는 중…</p>
+  </div>
+  <ul class="analysis-lines" id="analysis-lines" hidden></ul>
+  <p class="analysis-tip" id="analysis-tip" hidden></p>
+  <div class="alert-error" id="analysis-error" role="alert" hidden></div>
+</section>
+
+<section class="stack">
+  <h2 class="section-title">상담 기록</h2>
+  <p class="muted small">샀음·참음을 잘못 눌렀으면 다른 쪽을 누르면 바뀌어요.</p>
+  <div class="alert-error" id="history-error" role="alert" hidden></div>
+  <ul class="list" id="history"></ul>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const VERDICT = {
+    BUY: { label: "사도 돼", cls: "chip-buy" },
+    CONDITIONAL: { label: "조건부", cls: "chip-conditional" },
+    SKIP: { label: "참아", cls: "chip-skip" },
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  // 보고 있는 달 (한국 시간 기준 이번 달에서 시작)
+  const nowKst = new Date(Date.now() + 9 * 3600 * 1000);
+  const thisMonth = { y: nowKst.getUTCFullYear(), m: nowKst.getUTCMonth() + 1 };
+  let view = { y: thisMonth.y, m: thisMonth.m };
+  function monthParam(v) {
+    return v.y + "-" + String(v.m).padStart(2, "0");
+  }
+  function shift(delta) {
+    const index = view.y * 12 + (view.m - 1) + delta;
+    view = { y: Math.floor(index / 12), m: (index % 12) + 1 };
+    load();
+  }
+  document.getElementById("prev-month").addEventListener("click", () => shift(-1));
+  document.getElementById("next-month").addEventListener("click", () => shift(1));
+
+  function showError(message) {
+    const box = document.getElementById("history-error");
+    box.textContent = message;
+    box.hidden = false;
+  }
+
+  async function loadSummary() {
+    const result = await apiRequest("GET", "/api/summary?month=" + monthParam(view));
+    if (!result.ok) return showError(result.message);
+    const s = result.data;
+    const usage = s.monthly_budget > 0 ? (s.spent / s.monthly_budget) * 100 : 0;
+    document.getElementById("month-spent").textContent = won(s.spent);
+    document.getElementById("month-bar").style.width = Math.min(usage, 100) + "%";
+    document.getElementById("month-usage").textContent = "예산의 " + (Math.round(usage * 10) / 10) + "% 사용";
+
+    const chart = document.getElementById("category-chart");
+    chart.replaceChildren();
+    if (s.by_category.length === 0) {
+      chart.appendChild(el("p", "muted small", "이 달에는 산 기록이 없어요."));
+      return;
+    }
+    const max = Math.max(...s.by_category.map((c) => c.amount), 1);
+    s.by_category.forEach((c) => {
+      const row = el("div", "bar-row");
+      const label = el("div", "between");
+      label.appendChild(el("span", "", c.category + " " + c.count + "회"));
+      label.appendChild(el("span", "strong", won(c.amount)));
+      const bar = el("div", "progress");
+      const fill = el("div", "progress-fill thin");
+      fill.style.width = (c.amount / max) * 100 + "%";
+      bar.appendChild(fill);
+      row.appendChild(label);
+      row.appendChild(bar);
+      chart.appendChild(row);
+    });
+  }
+
+  async function decide(consultId, decision) {
+    const result = await apiRequest("PATCH", "/api/consults/" + consultId + "/decision", { decision: decision });
+    if (!result.ok) showError(result.message);
+    loadSummary();  // 쓴 돈·분류 막대 다시 계산 (AI 분석 결과는 그대로 둠)
+    loadHistory();
+  }
+
+  async function loadHistory() {
+    const result = await apiRequest("GET", "/api/consults?month=" + monthParam(view));
+    if (!result.ok) return showError(result.message);
+    const list = document.getElementById("history");
+    list.replaceChildren();
+    if (result.data.consults.length === 0) {
+      list.appendChild(el("li", "list-empty", "이 달에는 상담 기록이 없어요."));
+      return;
+    }
+    result.data.consults.forEach((c) => {
+      const item = el("li", "list-item");
+      const main = el("div", "list-main");
+      main.appendChild(el("span", "list-title", c.item_name));
+      const day = c.created_at ? c.created_at.slice(5, 10).replace("-", "/") : "";
+      main.appendChild(el("span", "muted small", day + " · " + won(c.actual_price ?? c.price) + " · " + c.category));
+      const side = el("div", "list-side");
+      if (c.source === "chat") {
+        side.appendChild(el("span", "chip chip-plain", "💬 대화 기록"));
+      } else {
+        const v = VERDICT[c.verdict] || { label: c.verdict, cls: "chip-plain" };
+        side.appendChild(el("span", "chip " + v.cls, v.label));
+      }
+      // 샀음 / 참음: 켜고 끄는 버튼. 잘못 눌러도 다른 쪽을 누르면 바뀐다
+      const toggle = el("div", "toggle");
+      toggle.setAttribute("role", "group");
+      toggle.setAttribute("aria-label", "결과 기록");
+      [["BOUGHT", "샀음", "bought"], ["SKIPPED", "참음", "skipped"]].forEach(([code, label, cls]) => {
+        const button = el("button", cls + (c.decision === code ? " on" : ""), label);
+        button.type = "button";
+        button.setAttribute("aria-pressed", c.decision === code ? "true" : "false");
+        button.addEventListener("click", () => {
+          if (c.decision === code) return;  // 이미 켜져 있으면 그대로
+          toggle.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+          decide(c.consult_id, code);
+        });
+        toggle.appendChild(button);
+      });
+      side.appendChild(toggle);
+      item.appendChild(main);
+      item.appendChild(side);
+      list.appendChild(item);
+    });
+  }
+
+  // ---------- AI 소비 분석 ----------
+  const ANALYSIS_TIMEOUT_MS = 70000;
+  function resetAnalysis() {
+    ["analysis-lines", "analysis-tip", "analysis-error", "analysis-wait"].forEach((id) => {
+      document.getElementById(id).hidden = true;
+    });
+    document.getElementById("analysis-hint").hidden = false;
+    document.getElementById("analysis-btn").disabled = false;
+  }
+  document.getElementById("analysis-btn").addEventListener("click", async () => {
+    const button = document.getElementById("analysis-btn");
+    const asked = monthParam(view);
+    resetAnalysis();
+    button.disabled = true;
+    document.getElementById("analysis-hint").hidden = true;
+    document.getElementById("analysis-wait").hidden = false;
+    const result = await apiRequest("POST", "/api/analysis?month=" + asked, {}, ANALYSIS_TIMEOUT_MS);
+    if (asked !== monthParam(view)) return;  // 기다리는 동안 다른 달로 넘어갔으면 무시
+    document.getElementById("analysis-wait").hidden = true;
+    button.disabled = false;
+    if (!result.ok) {
+      const box = document.getElementById("analysis-error");
+      box.textContent = result.message;
+      box.hidden = false;
+      return;
+    }
+    if (result.data.empty) {
+      document.getElementById("analysis-hint").textContent = result.data.message;
+      document.getElementById("analysis-hint").hidden = false;
+      return;
+    }
+    const list = document.getElementById("analysis-lines");
+    list.replaceChildren();
+    result.data.lines.forEach((text) => list.appendChild(el("li", "", text)));
+    list.hidden = false;
+    const tip = document.getElementById("analysis-tip");
+    tip.textContent = result.data.tip ? "다음 달엔 → " + result.data.tip : "";
+    tip.hidden = !result.data.tip;
+    button.textContent = "다시 분석";
+  });
+
+  function load() {
+    resetAnalysis();
+    document.getElementById("analysis-btn").textContent = "분석하기";
+    document.getElementById("analysis-hint").textContent = "이 달에 산 기록을 AI가 읽고 소비 패턴과 다음 달에 해볼 일을 알려줘요.";
+    document.getElementById("history-error").hidden = true;
+    document.getElementById("month-label").textContent = view.y + "년 " + view.m + "월";
+    // 아직 오지 않은 달로는 못 넘어가게
+    document.getElementById("next-month").disabled = view.y * 12 + view.m >= thisMonth.y * 12 + thisMonth.m;
+    loadSummary();
+    loadHistory();
+  }
+  load();
+</script>
+{% endblock %}

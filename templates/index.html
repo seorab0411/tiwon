@@ -26,23 +26,31 @@
   </div>
 </section>
 
-<section class="card card-accent">
+<a class="pending-link" id="pending-link" href="{{ url_for('history_page') }}" data-nav hidden>
+  <span id="pending-text"></span><span>기록 보기 →</span>
+</a>
+
+<section class="card card-accent" id="ask-card">
   <h2 class="section-title">이거 사도 될까?</h2>
   <form class="stack" id="consult-form" novalidate>
-    <input class="visually-hidden" id="consult-image" name="image" type="file"
-           accept="image/*" capture="environment">
-    <label class="camera-btn" for="consult-image" id="camera-btn">
-      <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M4 8h3l2-3h6l2 3h3v11H4z"></path><circle cx="12" cy="13" r="3.5"></circle>
-      </svg>
-      <span class="camera-title">사진 찍어서 물어보기</span>
-      <span class="camera-sub">상품·가격표·메뉴판·장바구니 캡처</span>
-    </label>
+    <div class="pick-grid" id="pick-grid">
+      <input class="visually-hidden" id="camera-input" type="file" accept="image/*" capture="environment">
+      <label class="pick-btn primary" for="camera-input">
+        <span class="pick-icon" aria-hidden="true">📷</span>
+        <span class="pick-title">사진 찍기</span>
+        <span class="pick-sub">상품·가격표·메뉴판</span>
+      </label>
+      <input class="visually-hidden" id="gallery-input" type="file" accept="image/*">
+      <label class="pick-btn" for="gallery-input">
+        <span class="pick-icon" aria-hidden="true">🖼️</span>
+        <span class="pick-title">캡처·앨범에서 고르기</span>
+        <span class="pick-sub">배달앱·쇼핑몰 장바구니 캡처</span>
+      </label>
+    </div>
     <div class="photo-preview" id="photo-preview" hidden>
-      <img id="photo-img" alt="찍은 사진 미리보기">
+      <img id="photo-img" alt="고른 사진 미리보기">
       <div class="photo-actions">
-        <label class="btn btn-sm" for="consult-image">다시 찍기</label>
+        <label class="btn btn-sm" for="gallery-input">다른 사진 고르기</label>
         <button class="btn btn-sm" id="photo-remove" type="button">사진 빼기</button>
       </div>
     </div>
@@ -53,13 +61,29 @@
       </div>
       <div class="field">
         <label for="consult-price">가격 (선택)</label>
-        <input class="input" id="consult-price" name="price" inputmode="numeric" placeholder="예) 25000">
+        <div class="money">
+          <input class="input" id="consult-price" name="price" data-money inputmode="numeric" placeholder="예) 25,000">
+        </div>
       </div>
     </div>
     <span class="help">사진 없이 메모만 적어서 물어봐도 돼요.</span>
     <div class="alert-error" id="consult-error" role="alert" hidden></div>
     <button class="btn btn-primary btn-lg btn-block" id="consult-submit" type="submit">AI에게 물어보기</button>
   </form>
+
+  <div class="thinking" id="thinking" hidden aria-live="polite">
+    <svg viewBox="0 -8 64 66" width="84" height="87" aria-hidden="true">
+      <rect x="6" y="44" width="14" height="12" rx="3"/>
+      <rect x="25" y="30" width="14" height="26" rx="3"/>
+      <rect x="44" y="14" width="14" height="42" rx="3"/>
+      <circle r="3.5" cx="0" cy="0">
+        <animateMotion dur="1.3s" repeatCount="indefinite" path="M13 39.5 Q22.5 8 32 25.5 Q41.5 -6 51 9.5"
+                       keyPoints="0;0;0.5;0.5;1;1" keyTimes="0;0.15;0.45;0.55;0.85;1" calcMode="linear"/>
+      </circle>
+    </svg>
+    <p class="thinking-msg" id="thinking-msg">이번 달 예산 계산 중…</p>
+    <p class="muted small">사진이 있으면 10초쯤 걸릴 수 있어요</p>
+  </div>
 </section>
 
 <section class="card" id="result-card" hidden aria-live="polite" data-goal="{{ setting.goal_name }}">
@@ -70,18 +94,37 @@
     </div>
     <span class="chip chip-lg" id="result-verdict"></span>
   </div>
+
+  <p class="ai-read" id="ai-read"><span class="ai-badge">AI</span><span id="ai-read-text"></span></p>
+
+  <div class="budget-box">
+    <div class="between small">
+      <span class="strong">이번 달 예산</span>
+      <span><span id="usage-text"></span> <span class="chip" id="band-chip"></span></span>
+    </div>
+    <div class="budget-track" role="img" id="budget-track">
+      <div class="budget-now" id="budget-now"></div>
+      <div class="budget-add" id="budget-add"></div>
+      <div class="budget-mark"></div>
+    </div>
+    <div class="budget-legend"><span>70%</span></div>
+    <p class="days-line" id="days-line"></p>
+  </div>
+
+  <p class="callout callout-danger" id="result-band" hidden></p>
   <p class="callout callout-nag" id="result-nag" hidden></p>
   <p class="callout callout-warn" id="result-limit" hidden></p>
   <p class="quote" id="result-message"></p>
   <p class="muted small" id="result-reason"></p>
+
   <div class="paths">
     <div class="path">
       <span class="path-title">지금 사면</span>
       <span class="path-main" id="now-main"></span>
       <span class="help" id="now-sub"></span>
     </div>
-    <div class="path">
-      <span class="path-title">다른 곳에서 사면</span>
+    <div class="path" id="alt-path">
+      <span class="path-title" id="alt-title">다른 곳에서 사면</span>
       <ul class="alts" id="result-alternatives"></ul>
       <span class="help" id="alts-empty" hidden>AI가 더 싸게 사는 방법을 찾지 못했어요.</span>
     </div>
@@ -91,20 +134,17 @@
       <span class="help" id="save-sub"></span>
     </div>
   </div>
+
+  <div class="callout callout-hidden" id="hidden-alert" hidden>
+    <span id="hidden-text"></span>
+    <button class="btn btn-sm" id="hidden-add" type="button">줄일 지출에 추가하기</button>
+  </div>
+
   <div class="actions">
     <button class="btn btn-lg" id="result-bought" type="button">샀어요</button>
     <button class="btn btn-primary btn-lg" id="result-skipped" type="button">참았어요</button>
   </div>
-</section>
-
-<section class="stack">
-  <h2 class="section-title">이번 달 어디에 썼나</h2>
-  <div class="bars" id="category-chart"></div>
-</section>
-
-<section class="stack">
-  <h2 class="section-title">이번 달 상담 기록</h2>
-  <ul class="list" id="history"></ul>
+  <button class="btn btn-sm btn-ghost" id="result-again" type="button">다른 것도 물어보기</button>
 </section>
 
 <p class="footnote">AI 판단은 참고용이에요. 결정은 직접 해 주세요.</p>
@@ -116,7 +156,13 @@
     CONDITIONAL: { label: "조건부", cls: "chip-conditional" },
     SKIP: { label: "참아", cls: "chip-skip" },
   };
-  const DECISION = { BOUGHT: "샀음", SKIPPED: "참음" };
+  const DAYS_WARN_PCT = 50;  // 남은 날·하루 금액 경고는 예산 50% 이상부터
+  const BAND = {
+    safe: { label: "여유", cls: "chip-safe" },
+    caution: { label: "주의", cls: "chip-caution" },
+    danger: { label: "위험", cls: "chip-danger" },
+    over: { label: "초과", cls: "chip-over" },
+  };
 
   // 화면에 글을 넣을 땐 항상 textContent (AI 답변 속 HTML이 실행되지 않게)
   function el(tag, className, text) {
@@ -125,9 +171,14 @@
     if (text !== undefined) node.textContent = text;
     return node;
   }
-
   function verdictOf(code) {
     return VERDICT[code] || { label: code, cls: "chip-plain" };
+  }
+  function pct(n) {
+    return (Math.round(Number(n || 0) * 10) / 10) + "%";
+  }
+  function monthKst() {
+    return new Date(Date.now() + 9 * 3600 * 1000).getUTCMonth() + 1;
   }
 
   async function loadSummary() {
@@ -141,27 +192,15 @@
     const remaining = document.getElementById("remaining");
     remaining.textContent = won(s.remaining_budget);
     remaining.classList.toggle("danger", s.remaining_budget < 0);
+  }
 
-    const chart = document.getElementById("category-chart");
-    chart.replaceChildren();
-    if (s.by_category.length === 0) {
-      chart.appendChild(el("p", "muted small", "아직 산 기록이 없어요."));
-      return;
-    }
-    const max = Math.max(...s.by_category.map((c) => c.amount), 1);
-    s.by_category.forEach((c) => {
-      const row = el("div", "bar-row");
-      const label = el("div", "between");
-      label.appendChild(el("span", "", c.category + " " + c.count + "회"));
-      label.appendChild(el("span", "strong", won(c.amount)));
-      const bar = el("div", "progress");
-      const fill = el("div", "progress-fill thin");
-      fill.style.width = (c.amount / max) * 100 + "%";
-      bar.appendChild(fill);
-      row.appendChild(label);
-      row.appendChild(bar);
-      chart.appendChild(row);
-    });
+  // 아직 샀는지/참았는지 안 누른 상담이 있으면 기록 화면으로 안내
+  async function loadPending() {
+    const result = await apiRequest("GET", "/api/consults");
+    if (!result.ok) return;
+    const pending = result.data.consults.filter((c) => !c.decision && c.consult_id !== currentConsultId).length;
+    document.getElementById("pending-text").textContent = "결과를 안 누른 상담이 " + pending + "개 있어요";
+    document.getElementById("pending-link").hidden = pending === 0;
   }
 
   function showError(message) {
@@ -170,67 +209,103 @@
     box.hidden = false;
   }
 
-  async function decide(consultId, decision) {
-    const result = await apiRequest("PATCH", "/api/consults/" + consultId + "/decision", { decision: decision });
-    if (!result.ok) {
-      showError(result.message);
-      return false;
-    }
-    await Promise.all([loadSummary(), loadHistory()]);
-    return true;
-  }
-
-  async function loadHistory() {
-    const result = await apiRequest("GET", "/api/consults");
-    if (!result.ok) return;
-    const list = document.getElementById("history");
-    list.replaceChildren();
-    if (result.data.consults.length === 0) {
-      list.appendChild(el("li", "list-empty", "아직 상담 기록이 없어요."));
-      return;
-    }
-    result.data.consults.forEach((c) => {
-      const item = el("li", "list-item");
-      const main = el("div", "list-main");
-      main.appendChild(el("span", "list-title", c.item_name));
-      const day = c.created_at ? c.created_at.slice(5, 10).replace("-", "/") : "";
-      main.appendChild(el("span", "muted small", day + " · " + won(c.actual_price ?? c.price) + " · " + c.category));
-      const side = el("div", "list-side");
-      const v = verdictOf(c.verdict);
-      side.appendChild(el("span", "chip " + v.cls, v.label));
-      if (c.decision) {
-        side.appendChild(el("span", "chip chip-plain", DECISION[c.decision] || c.decision));
-      } else {
-        const bought = el("button", "btn btn-sm", "샀음");
-        bought.type = "button";
-        bought.addEventListener("click", () => decide(c.consult_id, "BOUGHT"));
-        const skipped = el("button", "btn btn-sm btn-primary", "참음");
-        skipped.type = "button";
-        skipped.addEventListener("click", () => decide(c.consult_id, "SKIPPED"));
-        side.appendChild(bought);
-        side.appendChild(skipped);
-      }
-      item.appendChild(main);
-      item.appendChild(side);
-      list.appendChild(item);
-    });
-  }
-
+  // ---------- 결과 카드 ----------
   let currentConsultId = null;
+  const card = document.getElementById("result-card");
   const boughtButton = document.getElementById("result-bought");
   const skippedButton = document.getElementById("result-skipped");
 
+  function showBudget(c) {
+    const now = Math.min(Math.max(c.usage_now, 0), 100);
+    const after = Math.min(Math.max(c.usage_after, 0), 100);
+    document.getElementById("budget-now").style.width = now + "%";
+    const add = document.getElementById("budget-add");
+    add.style.left = now + "%";
+    add.style.width = Math.max(after - now, 0) + "%";
+    add.className = "budget-add " + c.band;
+    document.getElementById("budget-track").setAttribute("aria-label",
+      "예산 사용률 지금 " + pct(c.usage_now) + ", 사면 " + pct(c.usage_after));
+    document.getElementById("usage-text").textContent = "지금 " + pct(c.usage_now) + " → 사면 " + pct(c.usage_after);
+    const band = BAND[c.band] || BAND.safe;
+    const chip = document.getElementById("band-chip");
+    chip.className = "chip " + band.cls;
+    chip.textContent = band.label;
+
+    // 이번 달 남은 날 · 하루에 쓸 수 있는 돈 (서버가 계산한 숫자)
+    // 예산을 절반 이상 썼거나(지금) 이번에 사면 절반을 넘을 때만 경고로 보여준다
+    const line = document.getElementById("days-line");
+    line.replaceChildren();
+    line.hidden = !(c.usage_now >= DAYS_WARN_PCT || c.usage_after >= DAYS_WARN_PCT);
+    const month = monthKst() + "월이 " + c.days_left + "일 남았는데 ";
+    if (c.remaining_budget <= 0) {
+      line.appendChild(document.createTextNode(month + "예산을 이미 다 썼어요."));
+    } else {
+      line.appendChild(document.createTextNode(month + won(c.remaining_budget) + " 남았어요. 하루 " +
+        won(c.per_day_now) + "으로 버텨야 해요."));
+    }
+    const sub = el("span", "sub", c.remaining_after < 0
+      ? "사면 예산을 " + won(-c.remaining_after) + " 넘어요."
+      : "사면 하루 " + won(c.per_day_after) + "으로 줄어요.");
+    line.appendChild(sub);
+
+    const bandBox = document.getElementById("result-band");
+    const messages = {
+      caution: "사면 예산의 " + pct(c.usage_after) + "를 쓰게 돼요. 70%를 넘었으니 이제부터 아껴야 해요.",
+      danger: "사면 예산의 " + pct(c.usage_after) + "예요. 이번 달 거의 다 썼어요.",
+      over: "사면 이번 달 예산을 넘어요. 남은 " + c.days_left + "일이 걱정돼요.",
+    };
+    bandBox.textContent = messages[c.band] || "";
+    bandBox.className = "callout " + (c.band === "caution" ? "callout-warn" : "callout-danger");
+    bandBox.hidden = !messages[c.band];
+  }
+
+  function showHiddenAlert(c) {
+    const box = document.getElementById("hidden-alert");
+    const h = c.hidden_alert;
+    box.hidden = !h;
+    if (!h) return;
+    const parts = [];
+    if (h.count > 0) parts.push("최근 " + h.days + "일 동안 " + h.category + "에 " + h.count + "번, " + won(h.amount) + " 썼어요.");
+    if (h.month_share >= 20) parts.push("이번 달 예산의 " + pct(h.month_share) + "를 " + h.category + "에 썼어요.");
+    parts.push(h.category + "도 줄일 지출에 추가할까요?");
+    document.getElementById("hidden-text").textContent = parts.join(" ");
+    const button = document.getElementById("hidden-add");
+    button.hidden = false;
+    button.disabled = false;
+    button.dataset.category = h.category;
+  }
+
+  document.getElementById("hidden-add").addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    const result = await apiRequest("POST", "/api/settings/focus", { category: button.dataset.category });
+    if (result.ok) {
+      document.getElementById("hidden-text").textContent =
+        "'" + button.dataset.category + "'도 이제 줄일 지출이에요. 한 번 기준 금액은 설정에서 정할 수 있어요.";
+      button.hidden = true;
+    } else {
+      button.disabled = false;
+      showError(result.message);
+    }
+  });
+
   function showResult(c) {
     currentConsultId = c.consult_id;
-    const v = verdictOf(c.verdict);
-    const card = document.getElementById("result-card");
     const goal = card.dataset.goal;
+    const v = verdictOf(c.verdict);
     document.getElementById("result-item").textContent = c.item_name;
     document.getElementById("result-meta").textContent =
       won(c.price) + " · " + c.category + (c.is_focus ? " · 줄이기로 한 지출" : "");
+    // AI가 사진·글에서 알아낸 내용 (상품명·분류는 항상 AI, 가격은 직접 안 적었을 때만 AI)
+    const readWhat = c.input_type === "IMAGE" ? "사진에서 읽은 내용" : "글에서 이해한 내용";
+    document.getElementById("ai-read-text").textContent = readWhat + ": " + c.item_name + " · " +
+      won(c.price) + (c.price_source === "ai" ? " (AI가 찾은 가격)" : " (내가 적은 가격)") +
+      " · " + c.category + " 분류 → 최근 기록·예산을 보고 판단했어요";
     const badge = document.getElementById("result-verdict");
     badge.className = "chip chip-lg " + v.cls;
     badge.textContent = v.label;
+
+    showBudget(c);
 
     // 꼽주기: 최근 14일 같은 종류 구매 (서버가 DB에서 센 숫자)
     const nag = document.getElementById("result-nag");
@@ -240,13 +315,15 @@
     }
     nag.hidden = !c.nag;
 
-    // 한 번 기준 금액 초과
+    // 한 번 결제 기준 초과 → 다른 선택지 강조
     const limit = document.getElementById("result-limit");
     if (c.limit) {
       limit.textContent = c.category + " 한 번 기준 " + won(c.limit.amount) + "보다 " +
-        won(c.limit.over_by) + " 비싸요.";
+        won(c.limit.over_by) + " 비싸요. 한 번에 쓰기엔 큰 금액이에요.";
     }
     limit.hidden = !c.limit;
+    document.getElementById("alt-title").textContent = c.limit ? "이런 선택지는 어때요?" : "다른 곳에서 사면";
+    document.getElementById("alt-path").classList.toggle("path-alt", !!c.limit);
 
     const message = document.getElementById("result-message");
     message.textContent = c.message || "";
@@ -254,11 +331,10 @@
     document.getElementById("result-reason").textContent = c.reason;
 
     // 지금 사면 / 다른 곳에서 사면 / 아끼면
-    document.getElementById("now-main").textContent =
-      "남은 예산 " + won(c.remaining_budget) + " → " + won(c.remaining_after);
-    document.getElementById("now-sub").textContent =
-      goal + " 목표가 " + c.delay_days + "일 늦어져요" + (c.remaining_after < 0 ? " · 예산 초과" : "");
-    document.getElementById("now-main").classList.toggle("danger", c.remaining_after < 0);
+    const nowMain = document.getElementById("now-main");
+    nowMain.textContent = "남은 예산 " + won(c.remaining_budget) + " → " + won(c.remaining_after);
+    nowMain.classList.toggle("danger", c.remaining_after < 0);
+    document.getElementById("now-sub").textContent = goal + " 목표가 " + c.delay_days + "일 늦어져요";
     const alts = document.getElementById("result-alternatives");
     alts.replaceChildren();
     c.alternatives.forEach((a) => alts.appendChild(el("li", "", a)));
@@ -268,36 +344,49 @@
     document.getElementById("save-sub").textContent =
       goal + " 목표가 " + c.delay_days + "일 빨라지고, " + won(c.price) + "이 모여요";
 
+    showHiddenAlert(c);
+
     boughtButton.disabled = false;
     skippedButton.disabled = false;
     card.hidden = false;
-    card.scrollIntoView({ behavior: "smooth", block: "start" });
+    card.classList.remove("result-pop");
+    void card.offsetWidth;
+    card.classList.add("result-pop");
+    card.scrollIntoView({ behavior: REDUCE_MOTION ? "auto" : "smooth", block: "start" });
   }
 
   async function decideCurrent(decision) {
     if (currentConsultId === null) return;
     boughtButton.disabled = true;
     skippedButton.disabled = true;
-    const done = await decide(currentConsultId, decision);
-    if (done) {
-      document.getElementById("result-card").hidden = true;
-      currentConsultId = null;
-    } else {
+    const result = await apiRequest("PATCH", "/api/consults/" + currentConsultId + "/decision", { decision: decision });
+    if (!result.ok) {
       boughtButton.disabled = false;
       skippedButton.disabled = false;
+      showError(result.message);
+      return;
     }
+    card.hidden = true;
+    currentConsultId = null;
+    window.scrollTo({ top: 0, behavior: REDUCE_MOTION ? "auto" : "smooth" });
+    loadSummary();
+    loadPending();
   }
   boughtButton.addEventListener("click", () => decideCurrent("BOUGHT"));
   skippedButton.addEventListener("click", () => decideCurrent("SKIPPED"));
+  document.getElementById("result-again").addEventListener("click", () => {
+    card.hidden = true;  // 결정은 나중에 기록 화면에서 해도 돼요
+    loadPending();
+    document.getElementById("ask-card").scrollIntoView({ behavior: REDUCE_MOTION ? "auto" : "smooth", block: "start" });
+  });
 
-  // ---------- 사진 촬영 ----------
+  // ---------- 사진 고르기 (카메라 / 캡처·앨범) ----------
   // 휴대폰 사진은 5MB를 넘기 쉬워서, 보내기 전에 긴 변 1600px JPEG로 줄인다 (보통 300KB 안팎)
   const MAX_SIDE = 1600;
   let photoBlob = null;
-  const imageInput = document.getElementById("consult-image");
   const preview = document.getElementById("photo-preview");
   const previewImg = document.getElementById("photo-img");
-  const cameraButton = document.getElementById("camera-btn");
+  const pickGrid = document.getElementById("pick-grid");
 
   function loadImage(url) {
     return new Promise((resolve, reject) => {
@@ -334,12 +423,12 @@
       previewImg.removeAttribute("src");
     }
     preview.hidden = !blob;
-    cameraButton.hidden = !!blob;
+    pickGrid.hidden = !!blob;
   }
 
-  imageInput.addEventListener("change", async () => {
-    const file = imageInput.files[0];
-    imageInput.value = "";  // 같은 사진을 다시 골라도 change가 일어나게
+  async function onPicked(input) {
+    const file = input.files[0];
+    input.value = "";  // 같은 사진을 다시 골라도 change가 일어나게
     if (!file) return;
     document.getElementById("consult-error").hidden = true;
     try {
@@ -352,17 +441,47 @@
         showError("이 사진은 읽을 수 없어요. 다시 찍거나 jpg·png 사진을 골라 주세요.");
       }
     }
+  }
+  ["camera-input", "gallery-input"].forEach((id) => {
+    const input = document.getElementById(id);
+    input.addEventListener("change", () => onPicked(input));
   });
   document.getElementById("photo-remove").addEventListener("click", () => setPhoto(null));
 
+  // ---------- AI 기다리는 동안 ----------
+  const CONSULT_TIMEOUT_MS = 70000;  // 서버는 45초 안에 끝내지만, 서버가 잠에서 깨는 시간까지 넉넉히
+  const THINKING = ["이번 달 예산 계산 중…", "최근 2주 기록 확인 중…", "AI가 판단하는 중…"];
+  let thinkingTimer = null;
+  function setThinking(on) {
+    const form = document.getElementById("consult-form");
+    const box = document.getElementById("thinking");
+    const msg = document.getElementById("thinking-msg");
+    form.hidden = on;
+    box.hidden = !on;
+    clearInterval(thinkingTimer);
+    if (!on) return;
+    let i = 0;
+    msg.textContent = THINKING[0];
+    thinkingTimer = setInterval(() => {
+      if (i >= THINKING.length - 1) {
+        clearInterval(thinkingTimer);
+        return;
+      }
+      i += 1;
+      msg.textContent = THINKING[i];
+      msg.classList.remove("swap");
+      void msg.offsetWidth;
+      msg.classList.add("swap");
+    }, 1400);
+  }
+
   // ---------- 상담 보내기 ----------
   const form = document.getElementById("consult-form");
-  const submit = document.getElementById("consult-submit");
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     document.getElementById("consult-error").hidden = true;
     const text = document.getElementById("consult-text").value.trim();
-    const price = document.getElementById("consult-price").value.trim();
+    const price = moneyValue(document.getElementById("consult-price"));
     if (!text && !photoBlob) {
       showError("사진을 찍거나 메모를 적어 주세요.");
       return;
@@ -372,11 +491,10 @@
     data.append("price", price);
     if (photoBlob) data.append("image", photoBlob, "photo.jpg");
 
-    submit.disabled = true;
-    submit.textContent = "AI가 생각하는 중...";
-    const result = await apiRequest("POST", "/api/consults", data);
-    submit.disabled = false;
-    submit.textContent = "AI에게 물어보기";
+    card.hidden = true;
+    setThinking(true);
+    const result = await apiRequest("POST", "/api/consults", data, CONSULT_TIMEOUT_MS);
+    setThinking(false);
     if (!result.ok) {
       showError(result.message);
       return;
@@ -384,10 +502,10 @@
     form.reset();
     setPhoto(null);
     showResult(result.data);
-    loadHistory();
+    loadPending();
   });
 
   loadSummary();
-  loadHistory();
+  loadPending();
 </script>
 {% endblock %}

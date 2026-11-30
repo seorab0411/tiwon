@@ -98,10 +98,14 @@ with app.app_context():
 r = c.get("/")
 check("설정 후 홈 열림 + 목표 표시", r.status_code == 200 and "아이패드".encode() in r.data)
 r = c.get("/settings")
-check("설정 화면에 저장값 채워짐", "500000".encode() in r.data and b'value="mom" selected' in r.data)
+check("설정 화면에 저장값 채워짐", "500000".encode() in r.data and b'value="mom" checked' in r.data)
+check("설정을 마친 뒤 설정 화면엔 아래 탭 + '저장하기'", b'class="tabbar"' in r.data and b'data-onboarding="0"' in r.data)
 check("설정 화면에 고른 테마 체크·기준 금액 채워짐",
       'value="식비·배달" checked'.encode() in r.data and 'value="20000"'.encode() in r.data
       and 'value="카페" checked'.encode() not in r.data)
+r = c.get("/history")
+check("기록 화면 열림 + 기록 탭 활성", r.status_code == 200 and b'id="history"' in r.data
+      and 'tab-item active" href="/history"'.encode() in r.data)
 r = c.get("/api/settings")
 check("설정 조회에 테마·기준 금액 포함",
       r.get_json().get("focus") == {"식비·배달": 20000, "게임": None}, r.get_json())
@@ -135,6 +139,11 @@ check("같은 아이디 중복 가입 → 409", r.status_code == 409 and code_of
 c2.post("/api/auth/signup", json={"username": "tiwon02", "password": "password123"})
 r = c2.get("/api/settings")
 check("다른 사용자는 내 설정을 못 봄", r.status_code == 404)
+r = c2.get("/settings")
+check("처음 설정(온보딩) 중엔 아래 탭 없음", r.status_code == 200 and b'class="tabbar"' not in r.data
+      and b'data-onboarding="1"' in r.data)
+r = c2.get("/history")
+check("설정 전 기록 화면 → 설정으로 이동", r.status_code == 302 and "/settings" in r.location)
 
 passed = sum(results)
 print(f"\n결과: {passed}/{len(results)} 통과")

@@ -102,15 +102,16 @@ with app.app_context():
           db.session.get(User, u.id).focus_map() == {"식비·배달": 20000, "게임": None})
     must_fail("기준 금액 0원 막힘", FocusTheme(user_id=u2.id, category="카페", limit_amount=0),
               "ck_focus_limit")
+    uid = db.session.get(User, u.id).id  # 아래에서 세션을 비우므로 번호만 따로 보관
     db.session.expunge_all()
-    must_fail("같은 테마 두 번 저장 막힘", FocusTheme(user_id=u.id, category="게임"), "UNIQUE")
+    must_fail("같은 테마 두 번 저장 막힘", FocusTheme(user_id=uid, category="게임"), "UNIQUE")
 
-    db.session.delete(db.session.get(User, u.id))
+    db.session.delete(db.session.get(User, uid))
     db.session.commit()
     check("사용자 삭제 시 설정·상담도 함께 삭제",
-          db.session.query(Setting).filter_by(user_id=u.id).count() == 0
+          db.session.query(Setting).filter_by(user_id=uid).count() == 0
           and db.session.query(Consult).count() == 0
-          and db.session.query(FocusTheme).filter_by(user_id=u.id).count() == 0)
+          and db.session.query(FocusTheme).filter_by(user_id=uid).count() == 0)
 
 passed = sum(results)
 print(f"\n결과: {passed}/{len(results)} 통과")

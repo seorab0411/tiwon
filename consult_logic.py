@@ -3,6 +3,7 @@
 역할 분담: 금액·예산·지연일 같은 숫자는 이 파일의 코드가 계산하고,
 상품 이해·필요성 판단·조언 문장은 Gemini가 만든다.
 """
+import calendar
 import json
 import math
 import re
@@ -18,6 +19,10 @@ MAX_REASON = 300
 MAX_ALTERNATIVES = 3
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 NAG_DAYS = 14             # 꼽주기: 최근 며칠 기록을 볼지
+CAUTION_PCT = 70          # 사면 예산 사용률이 이 이상이면 '주의'
+DANGER_PCT = 90           # 이 이상이면 '위험', 100 초과면 '초과'
+HIDDEN_COUNT = 3          # 숨은 과소비: 고르지 않은 테마를 최근 14일 동안 이 횟수 이상 샀거나
+HIDDEN_SHARE_PCT = 20     #              이번 달 예산의 이 비율 이상 썼으면 알림
 
 TONE_GUIDE = {
     "mom": "걱정 많은 엄마 말투. 반말로 다정하지만 잔소리하듯 말한다.",
@@ -76,14 +81,64 @@ def calc_delay_days(price, daily_target):
     return math.ceil(price / daily_target)
 
 
-def compute_outcomes(price, remaining_budget, saved_total, goal_amount, daily_target):
-    """결과 화면의 '지금 사면 / 아끼면' 숫자 (전부 코드 계산)"""
+def days_left_in_month(today):
+    """이번 달 남은 날 (오늘 포함)"""
+    last_day = calendar.monthrange(today.year, today.month)[1]
+    return last_day - today.day + 1
+
+
+def usage_pct(spent, budget):
+    """예산 사용률(%), 소수 첫째 자리"""
+    if budget <= 0:
+        return 0.0
+    return round(spent / budget * 100, 1)
+
+
+def budget_band(pct_after):
+    """사면 예산 사용률로 단계 판정: safe(70% 미만) / caution(70~90) / danger(90~100) / over(100 초과)"""
+    if pct_after > 100:
+        return "over"
+    if pct_after >= DANGER_PCT:
+        return "danger"
+    if pct_after >= CAUTION_PCT:
+        return "caution"
+    return "safe"
+
+
+def compute_outcomes(price, monthly_budget, spent, saved_total, goal_amount, daily_target, today):
+    """결과 화면 숫자 전부 (코드 계산): 지금 사면 / 아끼면 / 예산 사용률 / 남은 날"""
+    remaining = monthly_budget - spent
+    remaining_after = remaining - price
+    days_left = days_left_in_month(today)
+    usage_after = usage_pct(spent + price, monthly_budget)
     return {
-        "remaining_after": remaining_budget - price,          # 사면 남는 예산
-        "delay_days": calc_delay_days(price, daily_target),   # 사면 늦어지는 날 = 참으면 앞당겨지는 날
+        "remaining_budget": remaining,
+        "remaining_after": remaining_after,                    # 사면 남는 예산
+        "delay_days": calc_delay_days(price, daily_target),    # 사면 늦어지는 날 = 참으면 앞당겨지는 날
         "progress_now": goal_progress(saved_total, goal_amount),
         "progress_after": goal_progress(saved_total + price, goal_amount),  # 참으면 오르는 진행률
+        "usage_now": usage_pct(spent, monthly_budget),
+        "usage_after": usage_after,
+        "band": budget_band(usage_after),
+        "days_left": days_left,
+        "per_day_now": max(remaining, 0) // days_left,         # 남은 날 하루에 쓸 수 있는 돈
+        "per_day_after": max(remaining_after, 0) // days_left,
     }
+
+
+def hidden_overspend(category, focus, recent_stats, month_stats, monthly_budget):
+    """숨은 과소비: 고르지 않은 테마인데 최근 14일 자주 샀거나 이번 달 예산을 많이 썼으면 알림 정보"""
+    if category in focus or category == "기타":
+        return None
+    recent = next((st for st in recent_stats if st["category"] == category), None)
+    month = next((st for st in month_stats if st["category"] == category), None)
+    count = recent["count"] if recent else 0
+    recent_amount = recent["amount"] if recent else 0
+    share = usage_pct(month["amount"], monthly_budget) if month else 0.0
+    if count >= HIDDEN_COUNT or share >= HIDDEN_SHARE_PCT:
+        return {"category": category, "days": NAG_DAYS, "count": count,
+                "amount": recent_amount, "month_share": share}
+    return None
 
 
 def goal_progress(saved_total, goal_amount):
@@ -131,7 +186,7 @@ def _won(n):
 
 
 def build_prompt(*, tone, setting, focus, remaining_budget, daily_target, recent_stats,
-                 recent_items, text, price, has_image, today):
+                 recent_items, text, price, has_image, today, spent=None):
     """Gemini에 보낼 상담 프롬프트를 만든다.
 
     focus: {테마: 한 번 기준 금액 또는 None} — 사용자가 줄이고 싶다고 고른 지출
@@ -152,8 +207,14 @@ def build_prompt(*, tone, setting, focus, remaining_budget, daily_target, recent
     price_line = _won(price) if price is not None else "입력 안 함 (사진이나 글에서 찾아줘)"
     image_line = "있음 (첨부한 사진을 보고 상품명과 가격을 찾아줘)" if has_image else "없음"
     over = ""
+    usage_line = "가격 확인 후 계산"
     if price is not None:
         over = "예" if price > remaining_budget else "아니오"
+        if spent is not None:
+            after = usage_pct(spent + price, setting.monthly_budget)
+            band_name = {"safe": "안정", "caution": "주의", "danger": "위험", "over": "초과"}[budget_band(after)]
+            usage_line = f"{usage_pct(spent, setting.monthly_budget)}% → 사면 {after}% ({band_name})"
+    days_left = days_left_in_month(today)
 
     categories = ", ".join(CATEGORIES)
     return f"""너는 20대 사용자가 결제하기 전에 "이거 사도 될까?"를 상담해주는 절약 코치다.
@@ -168,14 +229,17 @@ def build_prompt(*, tone, setting, focus, remaining_budget, daily_target, recent
 - 고르지 않은 지출이면 느슨하게: 생활에 필요하고 남은 예산 안이면 BUY
 - 선물·경조사 같은 인간관계 비용은 남은 예산 안이면 BUY
 - 남은 예산을 넘으면 BUY 금지
-- alternatives에는 "다른 곳에서 더 싸게 사거나 대신하는 방법"을 1~3개 (중고, 다른 쇼핑몰, 할인 시기, 대체품, 직접 만들기 등). 가격 숫자는 절대 쓰지 말 것
+- 사면 이번 달 예산 사용률이 70% 이상(주의·위험·초과)이면 "한 번 참아보자"는 쪽으로 권할 것
+- 한 번 결제 기준을 넘으면 "한 번에 쓰기엔 큰 금액"이라고 짚고 다른 선택지를 줄 것
+- alternatives에는 "다른 선택지" 1~3개: 더 싼 메뉴·상품, 양 줄이기, 다른 가게·쇼핑몰, 중고, 다음 주로 미루기 등. 가격 숫자는 절대 쓰지 말 것
 - message는 말투를 살린 한두 문장. 최근 {NAG_DAYS}일 같은 종류 구매가 있으면 그 횟수를 짚어서 꼽을 줄 것
 - 금액은 아래에 주어진 숫자만 쓰고, 새로 계산하거나 지어내지 말 것
 - 상품이나 가격을 알 수 없는 내용이면 recognized를 false로
 
 [사용자 상황] (오늘 {today.isoformat()})
 - 한 달 예산: {_won(setting.monthly_budget)}
-- 이번 달 남은 예산: {_won(remaining_budget)}
+- 이번 달 남은 예산: {_won(remaining_budget)} (이번 달 남은 날 {days_left}일, 오늘 포함)
+- 이번 달 예산 사용률: {usage_line}
 - 저축 목표: {setting.goal_name} {_won(setting.goal_amount)}, {setting.goal_deadline.isoformat()}까지
 - 목표를 위해 하루에 모아야 하는 돈: {_won(round(daily_target))}
 - 최근 {NAG_DAYS}일 종류별 구매 횟수·금액: {stats}
@@ -274,20 +338,23 @@ def parse_ai_response(raw):
     }
 
 
-def apply_guards(result, price, remaining_budget, limit=None):
-    """숫자 규칙 안전장치 (코드가 보장). AI가 BUY라고 해도 아래면 CONDITIONAL로 낮춘다.
+def apply_guards(result, price, limit, band):
+    """판정표 (코드가 보장)
 
-    - 남은 예산을 넘는 경우
-    - 사용자가 정한 '한 번 기준 금액'을 넘는 경우
-    반환: 적용된 이유 목록 (없으면 빈 목록)
+    - 한 번 결제 기준을 넘음 → "limit"
+    - 사면 예산 사용률이 70% 이상(주의·위험·초과) → "budget"
+    둘 다 걸리면 SKIP(참아), 하나만 걸렸는데 AI가 BUY라고 하면 CONDITIONAL(조건부).
+    반환: 걸린 이유 목록
     """
     reasons = []
-    if price > remaining_budget:
-        reasons.append("budget")
     if limit is not None and price > limit:
         reasons.append("limit")
-    if reasons and result["verdict"] == "BUY":
+    if band != "safe":
+        reasons.append("budget")
+    if len(reasons) == 2:
+        result["verdict"] = "SKIP"
+    elif reasons and result["verdict"] == "BUY":
         result["verdict"] = "CONDITIONAL"
-        if not result["alternatives"]:
-            result["alternatives"] = ["예산이 다시 채워지는 다음 달로 미루기"]
+    if reasons and not result["alternatives"]:
+        result["alternatives"] = ["다음 주로 미루고 그때도 사고 싶은지 보기"]
     return reasons

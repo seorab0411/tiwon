@@ -129,18 +129,42 @@ def create_app(test_config=None):
             return redirect(url_for("home"))
         return render_template("login.html")
 
+    def _ready(user):
+        """예산·목표와 줄이고 싶은 지출을 모두 설정했는지"""
+        return user.setting is not None and bool(user.focus_themes)
+
     @app.route("/settings")
     @auth.page_login_required
     def settings_page():
+        ready = _ready(g.user)
+        # 처음 설정(온보딩) 중에는 아래 탭을 숨긴다
         return render_template("settings.html", setting=g.user.setting,
-                               focus=g.user.focus_map(), themes=THEMES)
+                               focus=g.user.focus_map(), themes=THEMES,
+                               onboarding=not ready, show_tabs=ready, active_tab="settings")
+
+    @app.route("/history")
+    @auth.page_login_required
+    def history_page():
+        if not _ready(g.user):
+            return redirect(url_for("settings_page"))
+        return render_template("history.html", setting=g.user.setting,
+                               show_tabs=True, active_tab="history")
+
+    @app.route("/chat")
+    @auth.page_login_required
+    def chat_page():
+        if not _ready(g.user):
+            return redirect(url_for("settings_page"))
+        return render_template("chat.html", setting=g.user.setting,
+                               show_tabs=True, active_tab="chat")
 
     @app.route("/")
     @auth.page_login_required
     def home():
-        if g.user.setting is None or not g.user.focus_themes:
+        if not _ready(g.user):
             return redirect(url_for("settings_page"))
-        return render_template("index.html", setting=g.user.setting, focus=g.user.focus_map())
+        return render_template("index.html", setting=g.user.setting, focus=g.user.focus_map(),
+                               show_tabs=True, active_tab="home")
 
     return app
 

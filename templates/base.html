@@ -2,38 +2,88 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0b0c">
   <title>{% block title %}티원{% endblock %} · 티끌 모아 원</title>
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='logo.svg') }}">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='apple-touch-icon.png') }}">
   <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="티원">
+  <script>
+    // 시작 애니메이션은 앱을 처음 열 때(이번 실행에서 한 번)만. 움직임 줄이기 설정이면 생략
+    (function () {
+      var seen = false;
+      try { seen = sessionStorage.getItem("tiwon-splash") === "1"; sessionStorage.setItem("tiwon-splash", "1"); } catch (e) {}
+      var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (seen || reduce) document.documentElement.classList.add("no-splash");
+    })();
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
-<body>
+<body class="{% if show_tabs %}has-tabs{% endif %} {% block body_class %}{% endblock %}">
+  <div class="splash" id="splash" aria-hidden="true">
+    <svg class="splash-mark" viewBox="0 -8 64 66" width="150" height="155">
+      <g class="splash-bars">
+        <rect class="splash-bar b1" x="6" y="44" width="14" height="12" rx="3"/>
+        <rect class="splash-bar b2" x="25" y="30" width="14" height="26" rx="3"/>
+        <rect class="splash-bar b3" x="44" y="14" width="14" height="42" rx="3"/>
+      </g>
+      <!-- 점: 첫 블록 위 → 포물선으로 두 번째 → 세 번째 블록 위 -->
+      <circle class="splash-dot" r="3.5" cx="0" cy="0">
+        <animateMotion dur="0.01s" begin="0s" fill="freeze" path="M13 39.5 L13 39.5"/>
+        <animateMotion dur="0.42s" begin="0.45s" fill="freeze" path="M13 39.5 Q22.5 8 32 25.5" calcMode="spline" keyTimes="0;1" keySplines="0.3 0 0.7 1"/>
+        <animateMotion dur="0.42s" begin="0.95s" fill="freeze" path="M32 25.5 Q41.5 -6 51 9.5" calcMode="spline" keyTimes="0;1" keySplines="0.3 0 0.7 1"/>
+      </circle>
+    </svg>
+    <div class="splash-name">티원</div>
+    <div class="splash-sub">티끌 모아 원</div>
+  </div>
+
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="{{ url_for('home') }}" aria-label="티원 홈">
-        <svg class="brand-mark" viewBox="4 2 56 56" width="28" height="28" aria-hidden="true">
-    <rect x="6" y="44" width="14" height="12" rx="3" style="fill: var(--primary)"/>
-    <rect x="25" y="30" width="14" height="26" rx="3" style="fill: var(--primary)"/>
-    <rect x="44" y="14" width="14" height="42" rx="3" style="fill: var(--primary)"/>
-    <circle cx="51" cy="6" r="3.5" style="fill: var(--primary)"/>
-  </svg>
+      <a class="brand" href="{{ url_for('home') }}" aria-label="티원 홈" data-nav>
+        <svg class="brand-mark" viewBox="4 2 56 56" width="26" height="26" aria-hidden="true">
+          <rect x="6" y="44" width="14" height="12" rx="3" style="fill: var(--primary)"/>
+          <rect x="25" y="30" width="14" height="26" rx="3" style="fill: var(--primary)"/>
+          <rect x="44" y="14" width="14" height="42" rx="3" style="fill: var(--primary)"/>
+          <circle cx="51" cy="6" r="3.5" style="fill: var(--primary)"/>
+        </svg>
         <span>티원</span>
       </a>
       {% if g.user %}
-      <div class="topbar-actions">
-        <a class="btn btn-sm" href="{{ url_for('settings_page') }}">설정</a>
-        <button class="btn btn-sm" id="logout-btn" type="button">로그아웃</button>
-      </div>
+      <button class="btn btn-sm btn-ghost" id="logout-btn" type="button">로그아웃</button>
       {% endif %}
     </div>
   </header>
+
   <main class="page">
     {% block content %}{% endblock %}
   </main>
+  {% block fixed %}{% endblock %}
+
+  {% if show_tabs %}
+  <nav class="tabbar" aria-label="메뉴">
+    <a class="tab-item {% if active_tab == 'home' %}active{% endif %}" href="{{ url_for('home') }}" data-nav>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5v-6H9v6H4z"/></svg>
+      <span>홈</span>
+    </a>
+    <a class="tab-item {% if active_tab == 'chat' %}active{% endif %}" href="{{ url_for('chat_page') }}" data-nav>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9.5h8M8 12.5h5"/></svg>
+      <span>AI 대화</span>
+    </a>
+    <a class="tab-item {% if active_tab == 'history' %}active{% endif %}" href="{{ url_for('history_page') }}" data-nav>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>
+      <span>기록</span>
+    </a>
+    <a class="tab-item {% if active_tab == 'settings' %}active{% endif %}" href="{{ url_for('settings_page') }}" data-nav>
+      <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></svg>
+      <span>설정</span>
+    </a>
+  </nav>
+  {% endif %}
+
   <script src="{{ url_for('static', filename='api.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>

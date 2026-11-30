@@ -1,128 +1,346 @@
 {% extends "base.html" %}
-{% block title %}예산·목표 설정{% endblock %}
+{% block title %}{{ "시작하기" if onboarding else "설정" }}{% endblock %}
+{% block body_class %}has-cta{% endblock %}
 {% block content %}
-<div>
-  <h1 class="title">예산·목표 설정</h1>
-  <p class="muted small">AI가 "사도 될지" 판단하는 기준이에요.</p>
+{% set examples = {"식비·배달": "예) 12,000", "카페": "예) 4,500", "쇼핑": "예) 30,000", "게임": "예) 10,000", "편의점·마트": "예) 10,000", "술·유흥": "예) 30,000", "구독 서비스": "예) 10,000", "담배": "예) 4,500"} %}
+{% set emojis = {"식비·배달": "🍗", "카페": "☕", "쇼핑": "🛍️", "게임": "🎮", "편의점·마트": "🏪", "술·유흥": "🍺", "구독 서비스": "📺", "담배": "🚬"} %}
+{% set current_tone = setting.tone if setting else 'friend' %}
+
+<div class="wizard-head">
+  <button class="back-btn is-hidden" id="back-btn" type="button" aria-label="이전 단계">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
+  <div class="steps-bar" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+  <span class="step-count" id="step-count">1/4</span>
 </div>
 
-{% set examples = {"식비·배달": "예) 12000", "카페": "예) 4500", "쇼핑": "예) 30000", "게임": "예) 10000", "편의점·마트": "예) 10000", "술·유흥": "예) 30000", "구독 서비스": "예) 10000", "담배": "예) 4500"} %}
-<form class="card" id="settings-form" novalidate>
-  <fieldset class="field fieldset">
-    <legend class="label">티원이 어떤 지출을 집중적으로 줄여드릴까요?</legend>
-    <span class="help">여러 개 고를 수 있어요 · 1개 이상 필수</span>
-    <div class="theme-grid">
+<form id="settings-form" novalidate data-onboarding="{{ '1' if onboarding else '0' }}">
+  <!-- 1단계: 줄이고 싶은 지출 -->
+  <section class="step" data-step="1">
+    <h1 class="step-title">어떤 지출을<br>줄여드릴까요?</h1>
+    <p class="muted small">여러 개 고를 수 있어요 · 1개 이상 골라 주세요</p>
+    <div class="theme-grid big">
       {% for t in themes %}
       <label class="theme-chip">
         <input type="checkbox" name="focus" value="{{ t }}" {% if t in focus %}checked{% endif %}>
-        <span>{{ t }}</span>
+        <span><i class="theme-emoji" aria-hidden="true">{{ emojis.get(t, '') }}</i>{{ t }}</span>
       </label>
       {% endfor %}
     </div>
-  </fieldset>
+  </section>
 
-  <div class="field" id="limits-box">
-    <span class="label">한 번에 쓸 기준 금액 <span class="help">(선택)</span></span>
-    <span class="help">고른 지출마다 정할 수 있어요. 이 금액보다 비싸면 티원이 한 번 잡아줘요.</span>
-    {% for t in themes %}
-    <div class="limit-row" data-theme="{{ t }}" {% if t not in focus %}hidden{% endif %}>
-      <label for="limit-{{ loop.index }}">{{ t }}</label>
-      <input class="input" id="limit-{{ loop.index }}" data-limit-for="{{ t }}" inputmode="numeric"
-             placeholder="{{ examples[t] if t in examples else '예) 10000' }}"
-             value="{{ focus[t] if focus.get(t) else '' }}">
-      <span class="muted small">원</span>
+  <!-- 2단계: 테마별 한 번 결제 기준 -->
+  <section class="step" data-step="2" hidden>
+    <h1 class="step-title">한 번에 이 정도까지만<br>쓰고 싶어요</h1>
+    <p class="muted small">고른 지출마다 1번 결제할 때 기준이에요. 이보다 비싸면 티원이 한 번 잡아줘요. 비워 두면 기준 없이 판단해요.</p>
+    <div class="stack">
+      {% for t in themes %}
+      <div class="limit-row" data-theme="{{ t }}" {% if t not in focus %}hidden{% endif %}>
+        <label for="limit-{{ loop.index }}">{{ emojis.get(t, '') }} {{ t }}</label>
+        <div class="money">
+          <input class="input" id="limit-{{ loop.index }}" data-limit-for="{{ t }}" data-money
+                 inputmode="numeric" placeholder="{{ examples[t] if t in examples else '예) 10,000' }}"
+                 value="{{ focus[t] if focus.get(t) else '' }}">
+        </div>
+      </div>
+      {% endfor %}
     </div>
-    {% endfor %}
-    <p class="help" id="limits-empty">위에서 줄이고 싶은 지출을 고르면 여기에 칸이 생겨요.</p>
-  </div>
+  </section>
 
-  <div class="field">
-    <label for="monthly_budget">한 달 예산 (원)</label>
-    <input class="input" id="monthly_budget" name="monthly_budget" inputmode="numeric"
-           placeholder="예) 500000" value="{{ setting.monthly_budget if setting else '' }}" required>
-  </div>
-  <div class="field">
-    <label for="goal_name">모으고 싶은 목표</label>
-    <input class="input" id="goal_name" name="goal_name" maxlength="50"
-           placeholder="예) 노트북" value="{{ setting.goal_name if setting else '' }}" required>
-  </div>
-  <div class="row-2">
+  <!-- 3단계: 한 달 예산 + 목표 -->
+  <section class="step" data-step="3" hidden>
+    <h1 class="step-title">한 달 예산과<br>모으고 싶은 목표</h1>
     <div class="field">
-      <label for="goal_amount">목표 금액 (원)</label>
-      <input class="input" id="goal_amount" name="goal_amount" inputmode="numeric"
-             placeholder="예) 1500000" value="{{ setting.goal_amount if setting else '' }}" required>
+      <label for="monthly_budget">한 달에 자유롭게 쓰는 돈</label>
+      <div class="money">
+        <input class="input" id="monthly_budget" name="monthly_budget" data-money inputmode="numeric"
+               placeholder="예) 500,000" value="{{ setting.monthly_budget if setting else '' }}">
+      </div>
+      <p class="notice">월세·통신비·교통비 같은 <strong>고정비는 빼고</strong>, 밥값·배달·카페처럼 <strong>내가 줄일 수 있는 돈은 넣어서</strong> 적어 주세요.</p>
+      <button class="link-btn" id="calc-open" type="button">얼마인지 모르겠어요 · 계산 도와줘 →</button>
     </div>
     <div class="field">
-      <label for="goal_deadline">목표 날짜</label>
-      <input class="input" id="goal_deadline" name="goal_deadline" type="date"
-             value="{{ setting.goal_deadline.isoformat() if setting else '' }}" required>
+      <label for="goal_name">모으고 싶은 목표</label>
+      <input class="input" id="goal_name" name="goal_name" maxlength="50"
+             placeholder="예) 노트북" value="{{ setting.goal_name if setting else '' }}">
     </div>
-  </div>
-  <div class="field">
-    <label for="tone">잔소리 말투</label>
-    {% set current_tone = setting.tone if setting else 'friend' %}
-    <select class="input" id="tone" name="tone">
-      <option value="friend" {% if current_tone == 'friend' %}selected{% endif %}>다정한 친구 · 부드럽게</option>
-      <option value="mom" {% if current_tone == 'mom' %}selected{% endif %}>엄마 · 걱정 잔소리</option>
-      <option value="roast" {% if current_tone == 'roast' %}selected{% endif %}>독설 · 웃기게 팩폭</option>
-    </select>
-  </div>
-  <div class="alert-error" id="settings-error" role="alert" hidden></div>
-  <button class="btn btn-primary btn-lg btn-block" id="settings-submit" type="submit">저장하고 시작하기</button>
+    <div class="row-2">
+      <div class="field">
+        <label for="goal_amount">목표 금액</label>
+        <div class="money">
+          <input class="input" id="goal_amount" name="goal_amount" data-money inputmode="numeric"
+                 placeholder="예) 1,500,000" value="{{ setting.goal_amount if setting else '' }}">
+        </div>
+      </div>
+      <div class="field">
+        <label for="goal_deadline">언제까지</label>
+        <input class="input" id="goal_deadline" name="goal_deadline" type="date"
+               value="{{ setting.goal_deadline.isoformat() if setting else '' }}">
+      </div>
+    </div>
+  </section>
+
+  <!-- 3단계 안의 '계산 도와줘' 화면 -->
+  <section class="step" data-step="calc" hidden>
+    <h1 class="step-title">자유롭게 쓰는 돈<br>계산해 볼게요</h1>
+    <p class="muted small">한 달 기준으로 적어 주세요. 이 내용은 저장되지 않아요.</p>
+    <div class="calc-row">
+      <label for="calc-income">한 달 수입</label>
+      <div class="money"><input class="input" id="calc-income" data-money data-calc placeholder="예) 1,200,000"></div>
+    </div>
+    <p class="section-title">빠지는 고정비</p>
+    <div class="stack" id="calc-fixed">
+      <div class="calc-row"><label for="calc-rent">월세·관리비</label><div class="money"><input class="input" id="calc-rent" data-money data-calc data-fixed placeholder="0"></div></div>
+      <div class="calc-row"><label for="calc-transit">교통비</label><div class="money"><input class="input" id="calc-transit" data-money data-calc data-fixed placeholder="0"></div></div>
+      <div class="calc-row"><label for="calc-phone">통신비</label><div class="money"><input class="input" id="calc-phone" data-money data-calc data-fixed placeholder="0"></div></div>
+      <div class="calc-row"><label for="calc-bills">보험·공과금</label><div class="money"><input class="input" id="calc-bills" data-money data-calc data-fixed placeholder="0"></div></div>
+    </div>
+    <div class="stack" id="calc-extras"></div>
+    <button class="btn btn-sm" id="calc-add" type="button">+ 항목 추가 (적금·학원비 등)</button>
+    <p class="notice">밥값·배달·카페는 <strong>빼지 마세요.</strong> 티원이 같이 줄여 드릴 돈이에요.</p>
+    <div class="calc-result" aria-live="polite">
+      <span class="muted small">한 달에 자유롭게 쓸 수 있는 돈</span>
+      <span class="calc-result-value" id="calc-result">-</span>
+    </div>
+  </section>
+
+  <!-- 4단계: 말투 -->
+  <section class="step" data-step="4" hidden>
+    <h1 class="step-title">어떤 말투로<br>잔소리할까요?</h1>
+    <div class="tone-list">
+      <label class="tone-card">
+        <input type="radio" name="tone" value="friend" {% if current_tone == 'friend' %}checked{% endif %}>
+        <span class="tone-body">
+          <span class="tone-name">🙂 다정한 친구</span>
+          <span class="tone-sample">"이번 주에 벌써 두 번 시켰잖아~ 오늘은 집밥 어때?"</span>
+        </span>
+      </label>
+      <label class="tone-card">
+        <input type="radio" name="tone" value="mom" {% if current_tone == 'mom' %}checked{% endif %}>
+        <span class="tone-body">
+          <span class="tone-name">👩 엄마</span>
+          <span class="tone-sample">"또 배달이니? 냉장고에 반찬 있잖아, 돈 아껴야지."</span>
+        </span>
+      </label>
+      <label class="tone-card">
+        <input type="radio" name="tone" value="roast" {% if current_tone == 'roast' %}checked{% endif %}>
+        <span class="tone-body">
+          <span class="tone-name">🔥 독설</span>
+          <span class="tone-sample">"치킨이 노트북 사주냐? 손 내려놔."</span>
+        </span>
+      </label>
+    </div>
+  </section>
 </form>
+{% endblock %}
+{% block fixed %}
+<div class="cta-bar">
+  <div class="cta-inner">
+    <div class="alert-error" id="settings-error" role="alert" hidden></div>
+    <button class="btn btn-primary btn-lg btn-block" id="next-btn" type="button">다음</button>
+  </div>
+</div>
 {% endblock %}
 {% block scripts %}
 <script>
   const form = document.getElementById("settings-form");
-  const submit = document.getElementById("settings-submit");
+  const onboarding = form.dataset.onboarding === "1";
+  const nextBtn = document.getElementById("next-btn");
+  const backBtn = document.getElementById("back-btn");
   const errorBox = document.getElementById("settings-error");
+  const steps = Array.from(form.querySelectorAll(".step"));
   const themeBoxes = Array.from(form.querySelectorAll('input[name="focus"]'));
+  const ORDER = ["1", "2", "3", "4"];
+  let current = "1";
 
-  // 고른 테마만 기준 금액 칸 보이기
-  function syncLimitRows() {
-    let shown = 0;
-    themeBoxes.forEach((box) => {
-      const row = form.querySelector('.limit-row[data-theme="' + box.value + '"]');
-      row.hidden = !box.checked;
-      if (box.checked) shown += 1;
-    });
-    document.getElementById("limits-empty").hidden = shown > 0;
+  function showError(message) {
+    errorBox.textContent = message;
+    errorBox.hidden = false;
   }
+
+  function selectedThemes() {
+    return themeBoxes.filter((box) => box.checked).map((box) => box.value);
+  }
+
+  // 고른 테마만 2단계 기준 금액 칸 보이기
+  function syncLimitRows() {
+    themeBoxes.forEach((box) => {
+      form.querySelector('.limit-row[data-theme="' + box.value + '"]').hidden = !box.checked;
+    });
+  }
+
+  function nextLabel(step) {
+    if (step === "calc") return "이 금액으로 정하기";
+    if (step === "4") return onboarding ? "시작하기" : "저장하기";
+    return "다음";
+  }
+
+  // 단계 보여주기 (direction: "next" 오른쪽에서, "back" 왼쪽에서 들어옴)
+  function render(step, direction) {
+    current = step;
+    steps.forEach((section) => {
+      const on = section.dataset.step === step;
+      section.hidden = !on;
+      section.classList.remove("enter-next", "enter-back");
+      if (on && direction) {
+        void section.offsetWidth;  // 애니메이션 다시 시작
+        section.classList.add(direction === "back" ? "enter-back" : "enter-next");
+      }
+    });
+    const number = step === "calc" ? 3 : Number(step);
+    document.querySelectorAll(".steps-bar span").forEach((bar, i) => bar.classList.toggle("on", i < number));
+    document.getElementById("step-count").textContent = number + "/4";
+    backBtn.classList.toggle("is-hidden", step === "1");
+    nextBtn.textContent = nextLabel(step);
+    errorBox.hidden = true;
+    if (step === "calc") updateCalc();
+    window.scrollTo(0, 0);
+  }
+
+  function goTo(step) {
+    history.pushState({ step: step }, "");
+    render(step, "next");
+  }
+
+  // 휴대폰 뒤로 가기 = 이전 단계
+  history.replaceState({ step: "1" }, "");
+  window.addEventListener("popstate", (event) => {
+    const step = event.state && event.state.step;
+    if (step) render(step, "back");
+  });
+  backBtn.addEventListener("click", () => history.back());
+
+  // ---------- 단계별 검사 ----------
+  function todayKst() {
+    return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  }
+
+  function checkStep(step) {
+    if (step === "1" && selectedThemes().length === 0) return "줄이고 싶은 지출을 하나 이상 골라 주세요.";
+    if (step === "2") {
+      for (const theme of selectedThemes()) {
+        const value = moneyValue(form.querySelector('[data-limit-for="' + theme + '"]'));
+        if (value && (Number(value) < 1 || Number(value) > 10000000)) return theme + " 기준 금액은 1원~1,000만 원으로 적어 주세요.";
+      }
+    }
+    if (step === "3") {
+      const budget = Number(moneyValue(form.monthly_budget));
+      if (!budget) return "한 달에 자유롭게 쓰는 돈을 적어 주세요.";
+      if (budget > 100000000) return "한 달 예산은 1억 원 이하로 적어 주세요.";
+      if (!form.goal_name.value.trim()) return "모으고 싶은 목표를 적어 주세요.";
+      const goal = Number(moneyValue(form.goal_amount));
+      if (!goal) return "목표 금액을 적어 주세요.";
+      if (goal > 1000000000) return "목표 금액은 10억 원 이하로 적어 주세요.";
+      if (!form.goal_deadline.value) return "목표 날짜를 골라 주세요.";
+      if (form.goal_deadline.value <= todayKst()) return "목표 날짜는 내일 이후로 골라 주세요.";
+    }
+    return "";
+  }
+
   themeBoxes.forEach((box) => box.addEventListener("change", () => {
     syncLimitRows();
-    errorBox.hidden = true;  // 테마를 고르면 '하나 이상 골라 주세요' 안내 닫기
-  }));
-  syncLimitRows();
-
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
     errorBox.hidden = true;
-    const focus = {};
-    themeBoxes.filter((box) => box.checked).forEach((box) => {
-      focus[box.value] = form.querySelector('[data-limit-for="' + box.value + '"]').value.trim();
-    });
-    if (Object.keys(focus).length === 0) {
-      errorBox.textContent = "줄이고 싶은 지출을 하나 이상 골라 주세요.";
-      errorBox.hidden = false;
-      return;
+  }));
+  form.addEventListener("input", () => { errorBox.hidden = true; });
+
+  // ---------- 계산 도와줘 ----------
+  const extras = document.getElementById("calc-extras");
+  function updateCalc() {
+    const income = Number(moneyValue(document.getElementById("calc-income")));
+    let fixed = 0;
+    form.querySelectorAll("[data-fixed]").forEach((input) => { fixed += Number(moneyValue(input)); });
+    const result = income - fixed;
+    const box = document.getElementById("calc-result");
+    if (!income) {
+      box.textContent = "-";
+    } else {
+      box.textContent = won(result);
+      box.classList.toggle("danger", result <= 0);
     }
-    submit.disabled = true;
+    return income ? result : null;
+  }
+  form.addEventListener("input", (event) => {
+    if (event.target.matches("[data-calc]")) updateCalc();
+  });
+  document.getElementById("calc-add").addEventListener("click", () => {
+    const row = document.createElement("div");
+    row.className = "calc-extra";
+    const name = document.createElement("input");
+    name.className = "input";
+    name.placeholder = "항목 이름";
+    name.maxLength = 20;
+    name.setAttribute("aria-label", "고정비 항목 이름");
+    const moneyBox = document.createElement("div");
+    moneyBox.className = "money";
+    const amount = document.createElement("input");
+    amount.className = "input";
+    amount.placeholder = "0";
+    amount.dataset.money = "";
+    amount.dataset.calc = "";
+    amount.dataset.fixed = "";
+    amount.setAttribute("aria-label", "고정비 금액");
+    moneyBox.appendChild(amount);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "항목 지우기");
+    remove.addEventListener("click", () => { row.remove(); updateCalc(); });
+    row.appendChild(name);
+    row.appendChild(moneyBox);
+    row.appendChild(remove);
+    extras.appendChild(row);
+    bindMoneyInputs(row);
+    name.focus();
+  });
+  document.getElementById("calc-open").addEventListener("click", () => goTo("calc"));
+
+  // ---------- 다음 / 저장 ----------
+  async function save() {
+    const focus = {};
+    selectedThemes().forEach((theme) => {
+      focus[theme] = moneyValue(form.querySelector('[data-limit-for="' + theme + '"]'));
+    });
     const body = {
-      monthly_budget: form.monthly_budget.value,
+      monthly_budget: moneyValue(form.monthly_budget),
       goal_name: form.goal_name.value,
-      goal_amount: form.goal_amount.value,
+      goal_amount: moneyValue(form.goal_amount),
       goal_deadline: form.goal_deadline.value,
-      tone: form.tone.value,
+      tone: (form.querySelector('input[name="tone"]:checked') || { value: "friend" }).value,
       focus: focus,
     };
+    nextBtn.disabled = true;
+    nextBtn.textContent = "저장하는 중…";
     const result = await apiRequest("PUT", "/api/settings", body);
-    submit.disabled = false;
     if (result.ok) {
-      window.location.href = "/";
-    } else {
-      errorBox.textContent = result.message;
-      errorBox.hidden = false;
+      go("/");
+      return;
     }
+    nextBtn.disabled = false;
+    nextBtn.textContent = nextLabel(current);
+    showError(result.message);
+  }
+
+  nextBtn.addEventListener("click", () => {
+    if (current === "calc") {
+      const result = updateCalc();
+      if (result === null) return showError("한 달 수입을 적어 주세요.");
+      if (result <= 0) return showError("고정비가 수입보다 많아요. 금액을 다시 확인해 주세요.");
+      form.monthly_budget.value = String(result);
+      formatMoneyInput(form.monthly_budget);
+      history.back();  // 3단계로 돌아가기
+      return;
+    }
+    const problem = checkStep(current);
+    if (problem) return showError(problem);
+    if (current === "4") {
+      save();
+      return;
+    }
+    goTo(ORDER[ORDER.indexOf(current) + 1]);
   });
+
+  syncLimitRows();
+  render("1", null);
 </script>
 {% endblock %}

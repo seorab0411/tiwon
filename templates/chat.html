@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}AI 대화{% endblock %}
+{% block body_class %}has-cta{% endblock %}
+{% block content %}
+<section class="chat-intro" id="chat-intro">
+  <h1 class="step-title">돈 쓰는 습관,<br>AI한테 물어보세요</h1>
+  <p class="muted small">내 예산·이번 달 쓴 돈·최근 기록·{{ setting.goal_name }} 목표를 보고 답해요.</p>
+  <div class="suggest-list">
+    <button class="suggest" type="button">이번 달 어디에 제일 많이 썼어?</button>
+    <button class="suggest" type="button">{{ setting.goal_name }} 목표 언제쯤 이룰 수 있을까?</button>
+    <button class="suggest" type="button">남은 돈으로 이번 달 버틸 수 있을까?</button>
+    <button class="suggest" type="button">배달 줄이는 방법 알려줘</button>
+  </div>
+  <p class="notice">💡 "오늘 점심 김밥 4,500원 먹었어", "쿠팡 장바구니 3만 원어치 참았어"처럼 말하면 기록에 자동으로 저장돼요.</p>
+</section>
+
+<div class="chat-log" id="chat-log" aria-live="polite"></div>
+{% endblock %}
+{% block fixed %}
+<div class="cta-bar">
+  <div class="cta-inner">
+    <form class="chat-form" id="chat-form" novalidate>
+      <textarea class="input" id="chat-input" rows="1" maxlength="500"
+                placeholder="예) 이번 주 카페 너무 많이 갔나?" aria-label="AI에게 보낼 말"></textarea>
+      <button class="btn btn-primary" id="chat-send" type="submit">보내기</button>
+    </form>
+    <p class="chat-note">대화 내용은 저장되지 않아요 · AI 답은 참고용이에요</p>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const log = document.getElementById("chat-log");
+  const form = document.getElementById("chat-form");
+  const input = document.getElementById("chat-input");
+  const sendButton = document.getElementById("chat-send");
+  const chatHistory = [];  // 이 화면에 있는 동안만 기억 (서버에 저장 안 함)
+  const CHAT_TIMEOUT_MS = 70000;
+  let busy = false;
+
+  // 화면에 글을 넣을 땐 항상 textContent (AI 답 속 HTML이 실행되지 않게)
+  function bubble(role, text) {
+    const node = document.createElement("div");
+    node.className = "bubble " + role;
+    if (role === "ai") {
+      const who = document.createElement("span");
+      who.className = "bubble-who";
+      who.textContent = "🤖 티원 AI";
+      node.appendChild(who);
+    }
+    node.appendChild(document.createTextNode(text));
+    log.appendChild(node);
+    node.scrollIntoView({ behavior: REDUCE_MOTION ? "auto" : "smooth", block: "end" });
+    return node;
+  }
+
+  function typingBubble() {
+    const node = document.createElement("div");
+    node.className = "bubble ai";
+    node.id = "typing";
+    const who = document.createElement("span");
+    who.className = "bubble-who";
+    who.textContent = "🤖 티원 AI";
+    const dots = document.createElement("span");
+    dots.className = "typing";
+    dots.setAttribute("aria-label", "AI가 답을 쓰는 중");
+    for (let i = 0; i < 3; i += 1) dots.appendChild(document.createElement("span"));
+    node.appendChild(who);
+    node.appendChild(dots);
+    log.appendChild(node);
+    node.scrollIntoView({ behavior: REDUCE_MOTION ? "auto" : "smooth", block: "end" });
+  }
+
+  // 대화에서 "샀어/참았어"를 말하면 서버가 가계부에 바로 저장 → 저장된 내용 + 되돌리기
+  function recordCard(c) {
+    const card = document.createElement("div");
+    card.className = "record-card";
+    const text = document.createElement("span");
+    const what = c.decision === "BOUGHT" ? "샀음" : "참음";
+    text.textContent = "✅ 기록에 저장했어요 · " + c.item_name + " " + won(c.price) + " · " + c.category + " · " + what;
+    const undo = document.createElement("button");
+    undo.type = "button";
+    undo.className = "btn btn-sm";
+    undo.textContent = "되돌리기";
+    undo.addEventListener("click", async () => {
+      undo.disabled = true;
+      const result = await apiRequest("DELETE", "/api/consults/" + c.consult_id);
+      if (result.ok) {
+        text.textContent = "↩ 기록을 취소했어요 · " + c.item_name + " " + won(c.price);
+        undo.remove();
+        card.classList.add("undone");
+      } else {
+        undo.disabled = false;
+        text.textContent = result.message;
+      }
+    });
+    card.appendChild(text);
+    card.appendChild(undo);
+    log.appendChild(card);
+    card.scrollIntoView({ behavior: REDUCE_MOTION ? "auto" : "smooth", block: "end" });
+  }
+
+  async function send(text) {
+    const message = text.trim();
+    if (!message || busy) return;
+    busy = true;
+    sendButton.disabled = true;
+    document.getElementById("chat-intro").hidden = true;
+    bubble("user", message);
+    input.value = "";
+    autoGrow();
+    typingBubble();
+    const result = await apiRequest("POST", "/api/chat",
+      { message: message, history: chatHistory.slice(-10) }, CHAT_TIMEOUT_MS);
+    document.getElementById("typing").remove();
+    if (result.ok) {
+      bubble("ai", result.data.reply);
+      (result.data.saved || []).forEach(recordCard);
+      chatHistory.push({ role: "user", text: message }, { role: "ai", text: result.data.reply });
+    } else {
+      bubble("error", result.message);
+      input.value = message;  // 실패하면 보낸 글을 다시 넣어 두기
+      autoGrow();
+    }
+    busy = false;
+    sendButton.disabled = false;
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    send(input.value);
+  });
+  // 엔터 = 보내기, 시프트+엔터 = 줄바꿈 (한글 조합 중 엔터는 무시)
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      send(input.value);
+    }
+  });
+  function autoGrow() {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 120) + "px";
+  }
+  input.addEventListener("input", autoGrow);
+  document.querySelectorAll(".suggest").forEach((button) => {
+    button.addEventListener("click", () => send(button.textContent));
+  });
+</script>
+{% endblock %}
